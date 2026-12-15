@@ -12,51 +12,101 @@ public class PlayerMovement : MonoBehaviour
     public Transform groundCheckPosition;
     public Vector2 groundCheckSize = new Vector2(0.5f, 0.05f);
     public LayerMask groundLayer;
-    private float horizontalMovement;
     [Header("AttackPointLocation")]
     public Transform attackPoint;
+    [Header("Control")]
+    public bool controlsEnabled = true;
+    [Tooltip("When standing still the fighter turns to face this target")]
+    public Transform opponent;
+
+    private float horizontalMovement;
     private Vector2 attackPointStartPosition;
-    void Start()
+    private PlayerKnockback knockback;
+    private PlayerCombat combat;
+
+    public bool FacingRight { get; private set; } = true;
+    public float HorizontalInput => horizontalMovement;
+
+    void Awake()
     {
-        attackPointStartPosition = attackPoint.localPosition;
+        if (body == null) body = GetComponent<Rigidbody2D>();
+        knockback = GetComponent<PlayerKnockback>();
+        combat = GetComponent<PlayerCombat>();
+        if (attackPoint != null)
+        {
+            attackPointStartPosition = attackPoint.localPosition;
+            FacingRight = attackPointStartPosition.x >= 0f;
+        }
     }
+
     void Update()
     {
-        if (GetComponent<PlayerKnockback>().isKnockedBack) return;
-        if (horizontalMovement > 0)
+        if (knockback != null && knockback.isKnockedBack) return;
+
+        float move = controlsEnabled ? horizontalMovement : 0f;
+        if (combat != null && combat.IsBlocking) move = 0f;
+
+        if (move > 0.01f) SetFacing(true);
+        else if (move < -0.01f) SetFacing(false);
+        else if (opponent != null && controlsEnabled)
         {
-            attackPoint.localPosition = new Vector2(Mathf.Abs(attackPointStartPosition.x),attackPointStartPosition.y);
+            float dx = opponent.position.x - transform.position.x;
+            if (Mathf.Abs(dx) > 0.2f) SetFacing(dx > 0f);
         }
-        else if (horizontalMovement < 0)
-        {
-            attackPoint.localPosition = new Vector2(-Mathf.Abs(attackPointStartPosition.x),attackPointStartPosition.y);
-        }
-        body.linearVelocity = new Vector2(horizontalMovement * moveSpeed, body.linearVelocity.y);
+
+        body.linearVelocity = new Vector2(move * moveSpeed, body.linearVelocity.y);
     }
+
+    public void SetFacing(bool right)
+    {
+        FacingRight = right;
+        if (attackPoint != null)
+        {
+            float x = Mathf.Abs(attackPointStartPosition.x);
+            attackPoint.localPosition = new Vector2(right ? x : -x, attackPointStartPosition.y);
+        }
+    }
+
+    public void SetMoveInput(float x)
+    {
+        horizontalMovement = Mathf.Clamp(x, -1f, 1f);
+    }
+
+    public bool TryJump()
+    {
+        if (!controlsEnabled) return false;
+        if (combat != null && combat.IsBlocking) return false;
+        if (!IsGrounded()) return false;
+        body.linearVelocity = new Vector2(body.linearVelocity.x, jumpPower);
+        return true;
+    }
+
+    public void Stop()
+    {
+        horizontalMovement = 0f;
+        if (body != null) body.linearVelocity = Vector2.zero;
+    }
+
+    // Kept for the PlayerInput events that are set up in the scene
     public void Move(InputAction.CallbackContext context)
     {
-        horizontalMovement = context.ReadValue<Vector2>().x;
+        SetMoveInput(context.ReadValue<Vector2>().x);
     }
-    private bool isGrounded()
-    {
-        if(Physics2D.OverlapBox(groundCheckPosition.position, groundCheckSize, 0, groundLayer))
-        {
-            return true;
-        }
-        return false;
-    }
+
     public void Jump(InputAction.CallbackContext context)
     {
-        if (isGrounded())
-        {
-            if (context.performed)
-            {
-                body.linearVelocity = new Vector2(body.linearVelocity.x, jumpPower);
-            }
-        }
+        if (context.performed) TryJump();
     }
+
+    public bool IsGrounded()
+    {
+        if (groundCheckPosition == null) return true;
+        return Physics2D.OverlapBox(groundCheckPosition.position, groundCheckSize, 0, groundLayer) != null;
+    }
+
     private void OnDrawGizmos()
     {
+        if (groundCheckPosition == null) return;
         Gizmos.DrawCube(groundCheckPosition.position, groundCheckSize);
     }
 }

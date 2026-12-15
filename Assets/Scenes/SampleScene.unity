@@ -119,8 +119,6 @@ NavMeshSettings:
     debug:
       m_Flags: 0
   m_NavMeshData: {fileID: 0}
-<<<<<<< Updated upstream
-=======
 --- !u!1 &106266268
 GameObject:
   m_ObjectHideFlags: 0
@@ -1131,7 +1129,6 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 461385249}
   m_CullTransparentMesh: 1
->>>>>>> Stashed changes
 --- !u!1 &519420028
 GameObject:
   m_ObjectHideFlags: 0
@@ -1269,8 +1266,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-<<<<<<< Updated upstream
-=======
 --- !u!1 &527445683
 GameObject:
   m_ObjectHideFlags: 0
@@ -1335,7 +1330,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 398003854}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
->>>>>>> Stashed changes
 --- !u!1 &619394800
 GameObject:
   m_ObjectHideFlags: 0
@@ -1371,11 +1365,7 @@ MonoBehaviour:
   m_Light2DProvider:
     rid: -2
   m_SelectionSources:
-<<<<<<< Updated upstream
-    rid: 3628570320731111429
-=======
     rid: 5401589085527867414
->>>>>>> Stashed changes
   m_FalloffIntensity: 0.5
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_Intensity: 1
@@ -1421,26 +1411,18 @@ MonoBehaviour:
     RefIds:
     - rid: -2
       type: {class: , ns: , asm: }
-<<<<<<< Updated upstream
-    - rid: 3628570320731111429
-=======
     - rid: 5401589085527867414
->>>>>>> Stashed changes
       type: {class: Light2DProviderSources, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.2D.Runtime}
       data:
         m_SelectedHashCode: 4
         m_SelectedSource:
           rid: -2
         m_Provider2DCache:
-<<<<<<< Updated upstream
-          rid: -2
-=======
           rid: 5401589085527867516
     - rid: 5401589085527867516
       type: {class: 'Provider2DCache`1[[UnityEngine.Rendering.Universal.Light2DProvider, Unity.RenderPipelines.Universal.2D.Runtime]]', ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.2D.Runtime}
       data:
         m_Cache: []
->>>>>>> Stashed changes
 --- !u!4 &619394802
 Transform:
   m_ObjectHideFlags: 0
@@ -1456,8 +1438,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-<<<<<<< Updated upstream
-=======
 --- !u!1 &672831825
 GameObject:
   m_ObjectHideFlags: 0
@@ -3629,19 +3609,15 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
->>>>>>> Stashed changes
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
   - {fileID: 519420032}
   - {fileID: 619394802}
-<<<<<<< Updated upstream
-=======
   - {fileID: 2129829592}
   - {fileID: 1765499125}
   - {fileID: 1248068219}
   - {fileID: 106266269}
   - {fileID: 527445684}
   - {fileID: 1702318030}
->>>>>>> Stashed changes
