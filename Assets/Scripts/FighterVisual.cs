@@ -28,7 +28,11 @@ public class FighterVisual : MonoBehaviour
     // hand-drawn frames
     Sprite idleSprite;
     Sprite[] attackFrames;
+    Sprite[] idleFrames;
+    Sprite[] walkFrames;
     float frameTime = 0.07f;
+    float idleFrameTime = 0.45f;
+    float walkFrameTime = 0.13f;
     bool hasArt;
     Vector3 baseOffset;
 
@@ -55,7 +59,11 @@ public class FighterVisual : MonoBehaviour
         FighterArtSet art = FighterArt.Get(d);
         hasArt = art != null && art.idle != null;
         attackFrames = hasArt ? art.attack : null;
+        idleFrames = hasArt ? art.idleFrames : null;
+        walkFrames = hasArt ? art.walk : null;
         frameTime = d != null ? Mathf.Max(0.02f, d.attackFrameTime) : 0.07f;
+        idleFrameTime = d != null ? Mathf.Max(0.05f, d.idleFrameTime) : 0.45f;
+        walkFrameTime = d != null ? Mathf.Max(0.03f, d.walkFrameTime) : 0.13f;
         // drawn frames have their pivot between the feet, so put the feet on the bottom of the collider
         baseOffset = hasArt ? new Vector3(0f, -0.5f, 0f) : Vector3.zero;
         SetSprite(CatSpriteFactory.Get(d));
@@ -124,7 +132,7 @@ public class FighterVisual : MonoBehaviour
         Vector3 scale = Vector3.one;
         Color tint = Color.white;
         bool flipX = !facingRight;
-        Sprite frame = idleSprite;
+        Sprite frame = Loop(idleFrames, idleFrameTime, t) ?? idleSprite;
 
         if (mode == Mode.Victory)
         {
@@ -155,19 +163,30 @@ public class FighterVisual : MonoBehaviour
             bool grounded = movement == null || movement.IsGrounded();
             float vx = body != null ? body.linearVelocity.x : 0f;
 
+            bool hasWalk = walkFrames != null && walkFrames.Length > 0;
+            bool hasIdle = idleFrames != null && idleFrames.Length > 1;
             if (!grounded)
             {
                 float vy = body != null ? body.linearVelocity.y : 0f;
                 float stretch = Mathf.Clamp(vy * 0.03f, -0.12f, 0.15f);
                 scale = new Vector3(1f - stretch * 0.7f, 1f + stretch, 1f);
                 rot = (facingRight ? -1f : 1f) * Mathf.Clamp(vy * 1.5f, -10f, 10f);
+                if (hasWalk) frame = walkFrames[Mathf.Min(1, walkFrames.Length - 1)]; // mid-stride pose for jumps
             }
             else if (Mathf.Abs(vx) > 0.1f)
             {
-                rot = Mathf.Sin(t * 16f) * (hasArt ? 4f : 7f);
-                pos.y = Mathf.Abs(Mathf.Sin(t * 16f)) * 0.05f;
+                if (hasWalk)
+                {
+                    // the drawn walk cycle; a touch faster when the fighter is fast
+                    frame = Loop(walkFrames, walkFrameTime, t);
+                }
+                else
+                {
+                    rot = Mathf.Sin(t * 16f) * (hasArt ? 4f : 7f);
+                    pos.y = Mathf.Abs(Mathf.Sin(t * 16f)) * 0.05f;
+                }
             }
-            else
+            else if (!hasIdle)
             {
                 float breathe = Mathf.Sin(t * 3.5f);
                 pos.y = hasArt ? 0f : breathe * 0.012f;
@@ -237,6 +256,12 @@ public class FighterVisual : MonoBehaviour
         transform.localPosition = pos + baseOffset;
         transform.localRotation = Quaternion.Euler(0f, 0f, rot);
         transform.localScale = scale;
+    }
+
+    static Sprite Loop(Sprite[] frames, float frameDuration, float time)
+    {
+        if (frames == null || frames.Length == 0) return null;
+        return frames[(int)(time / frameDuration) % frames.Length];
     }
 
     static float EaseOutBack(float x)

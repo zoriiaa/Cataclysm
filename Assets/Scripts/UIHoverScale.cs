@@ -21,7 +21,13 @@ public class UIHoverScale : MonoBehaviour, IPointerEnterHandler, IPointerExitHan
     void Update()
     {
         float target = hovered || selected ? hoverScale : 1f;
-        float s = Mathf.Lerp(transform.localScale.x, target, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
+        float current = transform.localScale.x;
+        if (Mathf.Abs(current - target) < 0.001f)
+        {
+            if (current != target) transform.localScale = new Vector3(target, target, 1f);
+            return; // nothing to animate: don't touch the UI
+        }
+        float s = Mathf.Lerp(current, target, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
         transform.localScale = new Vector3(s, s, 1f);
     }
 }

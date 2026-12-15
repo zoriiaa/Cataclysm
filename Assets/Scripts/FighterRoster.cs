@@ -32,8 +32,14 @@ public class FighterDefinition
     public Sprite customSprite;
 
     [Header("Hand-drawn animation (from a Resources folder)")]
-    [Tooltip("Resources path with idle.png and attack_0.png, attack_1.png ... e.g. Cataclysm/Fighters/Abibas")]
+    [Tooltip("Resources path with the sprite sheets idle.png, walk.png, attack.png (frames side by side), e.g. Cataclysm/Fighters/Abibas")]
     public string artFolder;
+    [Tooltip("Width of one frame in the sprite sheets, in pixels")]
+    public int artFrameWidth = 165;
+    [Tooltip("Part of the first idle frame used as the small portrait (x, y from the bottom-left, width, height in pixels)")]
+    public Rect artPortraitRect;
+    public float idleFrameTime = 0.45f;
+    public float walkFrameTime = 0.13f;
     [Tooltip("How many pixels of the drawing make one unit of the fighter's collider (the collider is 1 x 1)")]
     public float artPixelsPerUnit = 83f;
     [Tooltip("Pivot of every frame (0.5, ~0) = between the feet")]
@@ -41,6 +47,12 @@ public class FighterDefinition
     public float attackFrameTime = 0.07f;
     [Tooltip("Frame index where the hit lands")]
     public int attackHitFrame = 3;
+
+    [Header("ULT")]
+    [Tooltip("Resources path of the full-screen ULT picture shown when the ULT starts (empty = no cut-in)")]
+    public string ultArt;
+    [Tooltip("The ULT reaches the opponent anywhere on the screen")]
+    public bool ultHitsAnywhere;
 
     [Header("Stats")]
     public int maxHealth = 100;
@@ -118,8 +130,11 @@ public static class FighterRoster
             eyeColor = new Color(0.85f, 0.12f, 0.15f),
             outfit = CatOutfit.Tracksuit, outfitColor = new Color(0.22f, 0.25f, 0.62f), stripeColor = Color.white,
             sphynx = true, angryBrows = true, earScale = 1.35f, bodyWidth = 0.95f,
-            artFolder = "Cataclysm/Fighters/Abibas", artPixelsPerUnit = 83f, artPivot = new Vector2(0.5f, 0.03125f),
+            artFolder = "Cataclysm/Fighters/Abibas", artFrameWidth = 165, artPixelsPerUnit = 83f,
+            artPivot = new Vector2(0.53f, 0.241f), idleFrameTime = 0.45f, walkFrameTime = 0.13f,
+            artPortraitRect = new Rect(32, 36, 100, 102),
             attackFrameTime = 0.07f, attackHitFrame = 3,
+            ultArt = "Cataclysm/Fighters/Abibas/ultimate", ultHitsAnywhere = true,
             maxHealth = 85, moveSpeed = 6.6f, jumpPower = 9f,
             damage = 10, attackRange = 1.35f, attackCooldown = 0.45f,
             winQuotes = new[] { "Три смужки — три удари.", "Не дивись на мої вуха." }

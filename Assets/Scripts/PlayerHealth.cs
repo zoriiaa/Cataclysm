@@ -80,6 +80,7 @@ public class PlayerHealth : MonoBehaviour
     {
         if (healthBar == null) return;
         float target = HealthPercent;
+        if (!instant && Mathf.Approximately(shownFill, target) && Mathf.Approximately(healthBar.fillAmount, target)) return;
         shownFill = instant ? target : Mathf.MoveTowards(shownFill, target, Time.unscaledDeltaTime * 1.5f);
         healthBar.fillAmount = shownFill;
 

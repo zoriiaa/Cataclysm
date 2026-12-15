@@ -21,6 +21,9 @@ public class GameController : MonoBehaviour
 
     public static event Action OnReset;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics() { OnReset = null; }
+
     public enum State { Menu, CharacterSelect, Countdown, Fighting, RoundOver, Victory }
     public State CurrentState { get; private set; } = State.Menu;
     public bool IsPaused { get; private set; }
@@ -45,6 +48,7 @@ public class GameController : MonoBehaviour
         public FighterAI ai;
         public Transform spawn;
         public TMP_Text nameLabel;
+        public FighterDefinition def;
     }
 
     public Rig P1 { get; private set; }
@@ -57,6 +61,9 @@ public class GameController : MonoBehaviour
     void Awake()
     {
         Time.timeScale = 1f;
+        // steady 60 fps instead of "as fast as possible": laptops otherwise overheat and start to stutter
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = 60;
 
         Material spriteMaterial = null;
         SpriteRenderer anyRenderer = player1 != null ? player1.GetComponent<SpriteRenderer>() : null;
@@ -112,6 +119,10 @@ public class GameController : MonoBehaviour
         r.visual = visualGo.AddComponent<FighterVisual>();
         r.visual.Init(sr, r.movement, r.body);
         health.SetVisual(r.visual);
+
+        // coloured shadow on the floor: blue for P1, red for P2
+        Color shadowColor = index == 1 ? new Color(0.25f, 0.55f, 1f, 0.75f) : new Color(1f, 0.22f, 0.28f, 0.75f);
+        FighterShadow.Create(go.transform, shadowColor, r.movement.groundLayer, sr.sharedMaterial, sr.sortingLayerID, 5);
         r.combat.SetVisual(r.visual);
 
         r.keyboard = go.AddComponent<FighterKeyboardInput>();
@@ -126,6 +137,7 @@ public class GameController : MonoBehaviour
 
         health.OnDamaged += OnFighterDamaged;
         r.combat.OnHitLanded += OnHitLanded;
+        r.combat.OnSpecialStarted += c => OnSpecialStarted(r);
         return r;
     }
 
@@ -331,6 +343,8 @@ public class GameController : MonoBehaviour
     void ApplyFighter(Rig r, FighterDefinition d)
     {
         if (d == null) return;
+        r.def = d;
+        r.combat.specialHitsAnywhere = d.ultHitsAnywhere;
         r.health.maxHealth = d.maxHealth;
         r.movement.moveSpeed = d.moveSpeed;
         r.movement.jumpPower = d.jumpPower;
@@ -389,6 +403,28 @@ public class GameController : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ fx
+
+    bool cutInPlaying;
+
+    /// <summary>Full-screen ULT picture: the fight freezes for a moment, then the ULT lands.</summary>
+    void OnSpecialStarted(Rig r)
+    {
+        if (CurrentState != State.Fighting || cutInPlaying) return;
+        FighterArtSet art = FighterArt.Get(r.def);
+        if (art == null || art.ult == null) return;
+        StartCoroutine(UltCutIn(art.ult));
+    }
+
+    IEnumerator UltCutIn(Sprite picture)
+    {
+        cutInPlaying = true;
+        Time.timeScale = 0f;
+        float duration = ui.PlayUltCutIn(picture);
+        yield return new WaitForSecondsRealtime(duration);
+        cutInPlaying = false;
+        if (!IsPaused && (CurrentState == State.Fighting || CurrentState == State.Countdown)) Time.timeScale = 1f;
+        if (cameraFX != null) cameraFX.Shake(0.35f, 0.4f);
+    }
 
     void OnFighterDamaged(PlayerHealth target, int damage, bool blocked)
     {

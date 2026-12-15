@@ -11,6 +11,8 @@ public static class ArenaDecorator
 
     public static void Build(Material mat)
     {
+        if (BuildFromArt(mat)) return;
+
         GameObject root = new GameObject("ArenaBackground");
         Transform t = root.transform;
 
@@ -52,6 +54,39 @@ public static class ArenaDecorator
 
         Recolor(GameObject.Find("SideWallL"), new Color(0.1f, 0.1f, 0.1f));
         Recolor(GameObject.Find("SideWallR"), new Color(0.05f, 0.05f, 0.05f));
+    }
+
+    /// <summary>
+    /// Uses the drawn arena Assets/Resources/Cataclysm/Arena/fightbg.png (16:9) as the whole background.
+    /// The ground and walls stay as invisible colliders.
+    /// </summary>
+    static bool BuildFromArt(Material mat)
+    {
+        Texture2D tex = Resources.Load<Texture2D>("Cataclysm/Arena/fightbg");
+        if (tex == null) return false;
+        tex.filterMode = FilterMode.Point;
+
+        Camera cam = Camera.main;
+        float viewHeight = cam != null && cam.orthographic ? cam.orthographicSize * 2f : 10f;
+        float viewWidth = viewHeight * (cam != null ? cam.aspect : 16f / 9f);
+        Vector3 center = cam != null ? new Vector3(cam.transform.position.x, cam.transform.position.y, 5f) : new Vector3(0f, 0f, 5f);
+
+        // the picture fills the camera view; a bit bigger if the screen is wider than 16:9
+        float ppu = tex.height / viewHeight;
+        Sprite sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), ppu);
+        float cover = Mathf.Max(1f, viewWidth / (tex.width / ppu));
+
+        GameObject root = new GameObject("ArenaBackground");
+        MakeSprite(root.transform, "FightBackground", sprite, mat, center, Vector3.one * cover, Color.white, -100);
+
+        foreach (string n in new[] { "Ground", "SideWallL", "SideWallR", "SideWallUP" })
+        {
+            GameObject go = GameObject.Find(n);
+            if (go == null) continue;
+            SpriteRenderer sr = go.GetComponent<SpriteRenderer>();
+            if (sr != null) sr.enabled = false;
+        }
+        return true;
     }
 
     // ---------------------------------------------------------------- textures

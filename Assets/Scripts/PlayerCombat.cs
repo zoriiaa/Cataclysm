@@ -21,6 +21,8 @@ public class PlayerCombat : MonoBehaviour
     public float specialMeter = 0f;
     public float specialDamageMultiplier = 2.6f;
     public float specialRangeMultiplier = 1.6f;
+    [Tooltip("The ULT reaches the opponent anywhere on the screen")]
+    public bool specialHitsAnywhere = false;
 
     [Header("Control")]
     public bool controlsEnabled = true;
@@ -33,6 +35,8 @@ public class PlayerCombat : MonoBehaviour
 
     /// <summary>attacker, target, damage, special, blocked, combo</summary>
     public event Action<PlayerCombat, PlayerHealth, int, bool, bool, int> OnHitLanded;
+    /// <summary>Raised the moment a ULT starts (used for the full-screen cut-in).</summary>
+    public event Action<PlayerCombat> OnSpecialStarted;
 
     private float nextAttackTime = 0f;
     private int comboCount;
@@ -72,6 +76,7 @@ public class PlayerCombat : MonoBehaviour
         nextAttackTime = Time.time + attackCooldown * 1.5f;
         if (visual != null) visual.PlaySpecial();
         attackRoutine = StartCoroutine(AttackRoutine(true));
+        OnSpecialStarted?.Invoke(this);
         return true;
     }
 
@@ -83,7 +88,7 @@ public class PlayerCombat : MonoBehaviour
         attackRoutine = null;
         if (!controlsEnabled) yield break;
 
-        float range = special ? attackRange * specialRangeMultiplier : attackRange;
+        float range = special ? (specialHitsAnywhere ? 1000f : attackRange * specialRangeMultiplier) : attackRange;
         Collider2D[] enemies = Physics2D.OverlapCircleAll(attackPoint.position, range, enemyLayer);
         HashSet<PlayerHealth> alreadyHit = new HashSet<PlayerHealth>();
 

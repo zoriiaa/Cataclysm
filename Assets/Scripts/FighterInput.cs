@@ -30,8 +30,10 @@ public class FighterKeyboardInput : MonoBehaviour
         else
         {
             left = Key.LeftArrow; right = Key.RightArrow; jump = Key.UpArrow; block = Key.DownArrow;
-            attack = new[] { Key.Numpad1, Key.Slash, Key.RightCtrl };
-            special = new[] { Key.Numpad2, Key.Period, Key.RightShift };
+            // no Ctrl / Shift: Ctrl+key are Unity editor shortcuts, and pressing Shift
+            // five times opens the Windows "Sticky Keys" window, which freezes the game
+            attack = new[] { Key.Numpad1, Key.Slash };
+            special = new[] { Key.Numpad2, Key.Period };
         }
     }
 

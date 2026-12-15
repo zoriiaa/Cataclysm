@@ -30,7 +30,8 @@ public class GameUI : MonoBehaviour
     RectTransform root;
 
     // screens
-    GameObject menuPanel, dossierPanel, selectPanel, vsPanel, hudPanel, pausePanel, victoryPanel;
+    GameObject menuPanel, dossierPanel, selectPanel, vsPanel, hudPanel, pausePanel, victoryPanel, ultPanel;
+    Image ultImage, ultFlash;
     RectTransform popupLayer;
 
     // menu
@@ -52,6 +53,7 @@ public class GameUI : MonoBehaviour
         public Image box, portrait;
         public bool rightSide;
     }
+    // left 2 x 2 of the drawn grid is P1's, right 2 x 2 is P2's
     readonly List<Cell> leftCells = new List<Cell>();
     readonly List<Cell> rightCells = new List<Cell>();
     Image highlight1, highlight2;
@@ -84,6 +86,13 @@ public class GameUI : MonoBehaviour
     Coroutine announceRoutine;
     static Sprite outlineSprite, ultSprite;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics()
+    {
+        outlineSprite = ultSprite = null;
+        uiArt.Clear();
+    }
+
     // ================================================================== setup
 
     public void Init(GameController controller)
@@ -106,12 +115,16 @@ public class GameUI : MonoBehaviour
 
         BuildHud();
         popupLayer = Stretch(NewRect("Popups", root));
+        // parts that move every frame get their own canvas: only they are rebuilt, not the whole UI
+        hudPanel.AddComponent<Canvas>();
+        popupLayer.gameObject.AddComponent<Canvas>();
         BuildVictory();
         BuildMenu();
         BuildDossier();
         BuildSelect();
         BuildVs();
         BuildPause();
+        BuildUltCutIn();
 
         // The old health bar canvases from the scene are replaced by the new HUD bars
         foreach (PlayerHealth h in new[] { game.player1, game.player2 })
@@ -122,6 +135,11 @@ public class GameUI : MonoBehaviour
         }
         if (game.player1 != null) game.player1.healthBar = hp1;
         if (game.player2 != null) game.player2.healthBar = hp2;
+
+        // the pixel font is already chunky: no fake bold
+        if (GameFont.IsPixel)
+            foreach (TextMeshProUGUI t in root.GetComponentsInChildren<TextMeshProUGUI>(true))
+                t.fontStyle &= ~FontStyles.Bold;
 
         HideAll();
     }
@@ -147,15 +165,31 @@ public class GameUI : MonoBehaviour
         hudPanel.SetActive(false);
         pausePanel.SetActive(false);
         victoryPanel.SetActive(false);
+        if (ultPanel != null) ultPanel.SetActive(false);
         ClearPopups();
         Select(null);
     }
 
+    // Nothing is pre-selected (a pre-selected button stays "hovered" and doesn't animate for the mouse).
+    // The first arrow / Tab press selects this button, so the keyboard still works.
+    Button keyboardFirst;
+
     void Select(Button b)
     {
+        keyboardFirst = b;
         EventSystem es = EventSystem.current;
         if (es == null) return;
-        es.SetSelectedGameObject(b != null ? b.gameObject : null);
+        es.SetSelectedGameObject(null);
+    }
+
+    void SelectOnKeyboard()
+    {
+        if (keyboardFirst == null || !keyboardFirst.isActiveAndEnabled) return;
+        EventSystem es = EventSystem.current;
+        Keyboard kb = Keyboard.current;
+        if (es == null || kb == null || es.currentSelectedGameObject != null) return;
+        if (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame || kb.tabKey.wasPressedThisFrame)
+            es.SetSelectedGameObject(keyboardFirst.gameObject);
     }
 
     // ================================================================== public API
@@ -173,7 +207,7 @@ public class GameUI : MonoBehaviour
         vsComputer = vsCpu;
         locked1 = locked2 = cpuPicking = matchStarting = false;
         selectTimer = SelectTime;
-        cursor1 = FirstFilled(leftCells, 2);
+        cursor1 = FirstFilled(leftCells, 0);
         cursor2 = FirstFilled(rightCells, vsCpu ? 0 : 3);
         p2BoxText.text = vsCpu ? "CPU" : "P 2";
         selectPanel.SetActive(true);
@@ -185,8 +219,8 @@ public class GameUI : MonoBehaviour
         hudPanel.SetActive(true);
         announceText.text = "";
         announceSub.text = "";
-        hudPortrait1.sprite = CatSpriteFactory.Get(game.Fighter1);
-        hudPortrait2.sprite = CatSpriteFactory.Get(game.Fighter2);
+        hudPortrait1.sprite = CatSpriteFactory.Portrait(game.Fighter1);
+        hudPortrait2.sprite = CatSpriteFactory.Portrait(game.Fighter2);
         hudName1.text = game.NameOf(1).ToUpper();
         hudName2.text = game.NameOf(2).ToUpper();
         RefreshPips();
@@ -287,11 +321,11 @@ public class GameUI : MonoBehaviour
         Camera cam = Camera.main;
         if (cam == null) return;
         TextMeshProUGUI t = NewText(popupLayer, text, size, color);
-        t.fontStyle = FontStyles.Bold;
+        if (!GameFont.IsPixel) t.fontStyle = FontStyles.Bold;
         t.rectTransform.sizeDelta = new Vector2(500, 100);
         t.rectTransform.position = cam.WorldToScreenPoint(worldPos);
         TextMeshProUGUI shadow = NewText(t.rectTransform, text, size, new Color(0, 0, 0, 0.7f));
-        shadow.fontStyle = FontStyles.Bold;
+        shadow.fontStyle = t.fontStyle;
         shadow.rectTransform.anchoredPosition = new Vector2(4, -4);
         shadow.rectTransform.sizeDelta = new Vector2(500, 100);
         shadow.transform.SetAsFirstSibling();
@@ -331,6 +365,7 @@ public class GameUI : MonoBehaviour
     void Update()
     {
         float ut = Time.unscaledTime;
+        SelectOnKeyboard();
 
         if (menuPanel.activeSelf && titleRect != null)
             titleRect.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(ut * 1.1f) * 1.2f);
@@ -340,31 +375,52 @@ public class GameUI : MonoBehaviour
         if (victoryPanel.activeSelf) UpdateVictory(ut);
     }
 
+    int shownSeconds = -1;
+
     void UpdateHud(float ut)
     {
         int seconds = Mathf.CeilToInt(game.TimeLeft);
-        timerText.text = seconds.ToString();
-        timerText.color = seconds <= 10 && game.CurrentState == GameController.State.Fighting
-            ? Color.Lerp(TimerRed, Color.red, Mathf.PingPong(ut * 3f, 1f))
-            : TimerRed;
+        if (seconds != shownSeconds)
+        {
+            shownSeconds = seconds;
+            timerText.text = NumberText(seconds);
+        }
+        bool hurry = seconds <= 10 && game.CurrentState == GameController.State.Fighting;
+        SetColor(timerText, hurry ? Color.Lerp(TimerRed, Color.red, Mathf.PingPong(ut * 3f, 1f)) : TimerRed);
 
-        UpdateUlt(ult1, ultLabel1, game.P1.combat, "[G]", ut);
-        UpdateUlt(ult2, ultLabel2, game.P2.combat, game.VsComputer ? "" : "[Num2]", ut);
+        UpdateUlt(ult1, ultLabel1, game.P1.combat, "ULT [G]!", ut);
+        UpdateUlt(ult2, ultLabel2, game.P2.combat, game.VsComputer ? "ULT!" : "ULT [Num2]!", ut);
     }
 
-    void UpdateUlt(Image fill, TextMeshProUGUI label, PlayerCombat combat, string key, float ut)
+    void UpdateUlt(Image fill, TextMeshProUGUI label, PlayerCombat combat, string readyText, float ut)
     {
-        fill.fillAmount = Mathf.MoveTowards(fill.fillAmount, combat.SpecialFill, Time.unscaledDeltaTime * 2f);
+        float target = combat.SpecialFill;
+        if (!Mathf.Approximately(fill.fillAmount, target))
+            fill.fillAmount = Mathf.MoveTowards(fill.fillAmount, target, Time.unscaledDeltaTime * 2f);
         if (combat.SpecialReady)
         {
             fill.color = Color.Lerp(Color.white, new Color(1f, 0.7f, 0.7f), Mathf.PingPong(ut * 4f, 1f));
-            label.text = ("ULT " + key).Trim() + "!";
+            if (!ReferenceEquals(label.text, readyText)) label.text = readyText;
         }
         else
         {
-            fill.color = Color.white;
-            label.text = "ULT";
+            if (fill.color != Color.white) fill.color = Color.white;
+            if (!ReferenceEquals(label.text, "ULT")) label.text = "ULT";
         }
+    }
+
+    static readonly string[] numbers = BuildNumbers();
+    static string[] BuildNumbers()
+    {
+        string[] n = new string[100];
+        for (int i = 0; i < n.Length; i++) n[i] = i.ToString();
+        return n;
+    }
+    static string NumberText(int n) { return n >= 0 && n < numbers.Length ? numbers[n] : n.ToString(); }
+
+    static void SetColor(TMP_Text t, Color c)
+    {
+        if (t.color != c) t.color = c;
     }
 
     void RefreshPips()
@@ -433,7 +489,8 @@ public class GameUI : MonoBehaviour
                 StartPressed();
             }
         }
-        selectTimerText.text = Mathf.CeilToInt(selectTimer).ToString();
+        string timerString = NumberText(Mathf.CeilToInt(selectTimer));
+        if (!ReferenceEquals(selectTimerText.text, timerString)) selectTimerText.text = timerString;
 
         if (kb != null && !matchStarting)
         {
@@ -490,9 +547,11 @@ public class GameUI : MonoBehaviour
         // START button
         bool ready = locked1 && locked2;
         float pulse = ready ? 1f + Mathf.Sin(ut * 6f) * 0.04f : 1f;
-        startBox.rectTransform.localScale = new Vector3(pulse, pulse, 1f);
-        startBox.color = ready ? Color.white : new Color(0.75f, 0.75f, 0.75f);
-        startText.color = ready ? Ink : new Color(0f, 0f, 0f, 0.35f);
+        Vector3 labelScale = new Vector3(pulse, pulse, 1f);
+        if (startText.rectTransform.localScale != labelScale) startText.rectTransform.localScale = labelScale;
+        bool artButton = startBox.sprite != null && startBox.sprite != CatSpriteFactory.Frame;
+        Color on = artButton ? ButtonText : Ink;
+        startText.color = ready ? on : new Color(on.r, on.g, on.b, 0.35f);
 
         if (locked1 && vsComputer && !locked2 && !cpuPicking && !matchStarting) cpuRoutine = StartCoroutine(CpuPick());
     }
@@ -590,13 +649,14 @@ public class GameUI : MonoBehaviour
         return fighter >= 0 ? fighter : Random.Range(0, FighterRoster.All.Length);
     }
 
+    // Left cells belong to P1, right cells to P2 (not clickable when P2 is the computer)
     void OnCellClicked(Cell c)
     {
         if (matchStarting) return;
         if (!c.rightSide)
         {
             int idx = leftCells.IndexOf(c);
-            if (locked1 && idx == cursor1) { Unlock(1); return; }
+            if (locked1 && idx == cursor1) { Unlock(1); return; } // click again to un-pick
             if (!locked1) { cursor1 = idx; Lock(1); }
         }
         else if (!vsComputer)
@@ -678,60 +738,57 @@ public class GameUI : MonoBehaviour
 
     // ================================================================== builders: menu
 
-    // The menu is laid out in the coordinates of the concept picture (1065 x 794 px)
-    const float ArtW = 1065f, ArtH = 794f;
-    static Vector2 Art(float x, float y) { return new Vector2(x - ArtW / 2f, ArtH / 2f - y); }
+    /// <summary>Full-screen pixel-art background from Assets/Resources/Cataclysm/Backgrounds (480 x 270, drawn at 4x).</summary>
+    static Image FullScreenArt(Transform parent, string name)
+    {
+        Texture2D tex = Resources.Load<Texture2D>("Cataclysm/Backgrounds/" + name);
+        if (tex == null) return null;
+        tex.filterMode = FilterMode.Point;
+        Sprite sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
+        Image img = NewImage(parent, Color.white, sprite);
+        img.raycastTarget = false;
+        Place(img.rectTransform, Vector2.zero, new Vector2(1920, 1080));
+        return img;
+    }
 
     void BuildMenu()
     {
         menuPanel = Stretch(NewRect("MainMenu", root)).gameObject;
         Image bg = menuPanel.AddComponent<Image>();
-        bg.color = Paper;
+        bg.color = new Color(0.36f, 0.36f, 0.4f); // fills the sides on screens wider than 16:9
+        FullScreenArt(menuPanel.transform, "mainmenubg");
 
-        RectTransform art = NewRect("Art", menuPanel.transform);
-        Place(art, Vector2.zero, new Vector2(ArtW, ArtH));
-        art.localScale = Vector3.one * (1080f / ArtH);
-
-        // Sketch from the concept art (Assets/Resources/Cataclysm/menu_art.png) — replace it with the final picture
-        Texture2D sketch = Resources.Load<Texture2D>("Cataclysm/menu_art");
-        if (sketch != null)
-        {
-            Sprite sketchSprite = Sprite.Create(sketch, new Rect(0, 0, sketch.width, sketch.height), new Vector2(0.5f, 0.5f));
-            Image sketchImage = NewImage(art, Color.white, sketchSprite);
-            sketchImage.raycastTarget = false;
-            Stretch(sketchImage.rectTransform);
-        }
-
-        // "cataclysm" with the jumping letters from the concept
-        TextMeshProUGUI title = NewText(art, "cat<voffset=-0.12em>a</voffset>cl<voffset=0.06em><rotate=-6>y</rotate></voffset>" +
+        // "cataclysm" with the jumping letters, top left over the sky
+        TextMeshProUGUI title = NewText(menuPanel.transform, "cat<voffset=-0.12em>a</voffset>cl<voffset=0.06em><rotate=-6>y</rotate></voffset>" +
                                              "<voffset=0.42em><rotate=-10>s</rotate></voffset><voffset=0.26em><rotate=-26>m</rotate></voffset>",
-                                        132, Ink);
-        title.fontStyle = FontStyles.Bold;
-        title.characterSpacing = -6f;
+                                        106, Ink);
+        title.characterSpacing = -4f;
         title.alignment = TextAlignmentOptions.MidlineLeft;
         titleRect = title.rectTransform;
         titleRect.anchorMin = titleRect.anchorMax = new Vector2(0.5f, 0.5f);
         titleRect.pivot = new Vector2(0f, 0.5f);
-        titleRect.anchoredPosition = Art(50, 118);
-        titleRect.sizeDelta = new Vector2(700, 200);
+        titleRect.anchoredPosition = new Vector2(-900, 430);
+        titleRect.sizeDelta = new Vector2(700, 160);
 
-        TextMeshProUGUI tagline = NewText(art, "whiskers, tracksuits, and heavy\nartillery", 18, Ink);
-        tagline.fontStyle = FontStyles.Bold;
+        TextMeshProUGUI tagline = NewText(menuPanel.transform, "whiskers, tracksuits, and heavy artillery", 24, Ink);
         tagline.alignment = TextAlignmentOptions.TopLeft;
-        tagline.lineSpacing = -8f;
         RectTransform tr = tagline.rectTransform;
         tr.anchorMin = tr.anchorMax = new Vector2(0.5f, 0.5f);
         tr.pivot = new Vector2(0f, 1f);
-        tr.anchoredPosition = Art(65, 172);
-        tr.sizeDelta = new Vector2(320, 60);
+        tr.anchoredPosition = new Vector2(-896, 352);
+        tr.sizeDelta = new Vector2(800, 40);
 
-        menuFirstButton = MenuButtonAt(art, "start", Art(250, 309.5f), () => game.ShowCharacterSelect(game.VsComputer));
-        MenuButtonAt(art, "dossier", Art(250, 374f), OpenDossier);
-        MenuButtonAt(art, "exit", Art(250, 439.5f), QuitGame);
+        // bigger buttons, away from the edge; they overlap the tank cat's helmet a little on purpose
+        menuFirstButton = MenuButtonAt(menuPanel.transform, "start", new Vector2(-620, 225), () => game.ShowCharacterSelect(game.VsComputer));
+        MenuButtonAt(menuPanel.transform, "dossier", new Vector2(-620, 130), OpenDossier);
+        MenuButtonAt(menuPanel.transform, "exit", new Vector2(-620, 35), QuitGame);
     }
 
     Button MenuButtonAt(Transform parent, string label, Vector2 pos, UnityEngine.Events.UnityAction onClick)
     {
+        Button art = ArtButton(parent, label, pos, new Vector2(432, 72), onClick, 42f);
+        if (art != null) return art;
+
         Image img = NewImage(parent, MenuButton, CatSpriteFactory.White);
         img.gameObject.name = "Button_" + label;
         Place(img.rectTransform, pos, new Vector2(326, 49));
@@ -785,7 +842,7 @@ public class GameUI : MonoBehaviour
 
         Image portraitBox = NewImage(p, Color.white, CatSpriteFactory.Frame);
         Place(portraitBox.rectTransform, new Vector2(-275, 0), new Vector2(250, 250));
-        Image portrait = NewImage(portraitBox.transform, Color.white, CatSpriteFactory.Get(d));
+        Image portrait = NewImage(portraitBox.transform, Color.white, CatSpriteFactory.Portrait(d));
         portrait.preserveAspect = true;
         Place(portrait.rectTransform, Vector2.zero, new Vector2(220, 220));
 
@@ -848,18 +905,10 @@ public class GameUI : MonoBehaviour
     void BuildSelect()
     {
         selectPanel = Stretch(NewRect("CharacterSelect", root)).gameObject;
-        Image lightSide = selectPanel.AddComponent<Image>();
-        lightSide.color = new Color(0.72f, 0.72f, 0.72f);
-
-        // darker right half with a slanted edge, like the concept
-        Image darkSide = NewImage(selectPanel.transform, new Color(0.5f, 0.5f, 0.5f), null);
-        darkSide.raycastTarget = false;
-        RectTransform dr = darkSide.rectTransform;
-        dr.anchorMin = dr.anchorMax = new Vector2(0.5f, 0.5f);
-        dr.pivot = new Vector2(0f, 0.5f);
-        dr.anchoredPosition = new Vector2(60f, 0f);
-        dr.sizeDelta = new Vector2(2200f, 2600f);
-        dr.localRotation = Quaternion.Euler(0, 0, -11.7f);
+        Image sideFill = selectPanel.AddComponent<Image>();
+        sideFill.color = new Color(0.22f, 0.18f, 0.17f); // fills the sides on screens wider than 16:9
+        bool drawnBackground = FullScreenArt(selectPanel.transform, "pickmenu") != null;
+        if (!drawnBackground) sideFill.color = new Color(0.72f, 0.72f, 0.72f);
 
         // big portraits
         RectTransform big1 = NewRect("Big1", selectPanel.transform);
@@ -881,95 +930,77 @@ public class GameUI : MonoBehaviour
         bigName2 = ShadowText(selectPanel.transform, "", 72, Color.white, new Vector2(690, -272), new Vector2(600, 100));
 
         // P1 / P2 boxes (the P2 box switches between a second player and the computer)
-        Image p1Box = NewImage(selectPanel.transform, BoxFill, CatSpriteFactory.Frame);
-        Place(p1Box.rectTransform, new Vector2(-680, -410), new Vector2(270, 100));
-        TextMeshProUGUI p1Text = NewText(p1Box.transform, "P 1", 60, Ink);
-        Stretch(p1Text.rectTransform);
+        // back to the main menu
+        FramedButton(selectPanel.transform, "back", new Vector2(-790, 460), new Vector2(240, 72), () => { if (!matchStarting) game.ShowMainMenu(); }, 40);
+
+        // "P 1" plate in the same drawn style as the P 2 button, but it does nothing
+        Plate(selectPanel.transform, "P 1", new Vector2(-680, -410), new Vector2(270, 100), 60);
 
         Button p2Button = FramedButton(selectPanel.transform, "P 2", new Vector2(700, -410), new Vector2(270, 100), ToggleCpu, 60);
         p2BoxText = p2Button.GetComponentInChildren<TextMeshProUGUI>();
-        TextMeshProUGUI p2Hint = NewText(selectPanel.transform, "клацни: гравець ↔ комп'ютер", 20, new Color(1f, 1f, 1f, 0.8f));
-        Place(p2Hint.rectTransform, new Vector2(700, -482), new Vector2(400, 30));
+        // "SELECT" on a brown plate like the buttons, the timer under it in big pixel digits
+        TextMeshProUGUI selectTitle = Plate(selectPanel.transform, "SELECT", new Vector2(0, 450), new Vector2(480, 96), 60);
+        selectTitle.characterSpacing = 8f;
+        selectTimerText = ShadowText(selectPanel.transform, "30", 130, TimerRed, new Vector2(0, 335), new Vector2(300, 120));
 
-        // SELECT title + timer
-        Image titleBox = NewImage(selectPanel.transform, BoxFill, CatSpriteFactory.Frame);
-        Place(titleBox.rectTransform, new Vector2(0, 416), new Vector2(560, 84));
-        TextMeshProUGUI titleText = NewText(titleBox.transform, "SELECT", 60, Ink);
-        titleText.characterSpacing = 30f;
-        Stretch(titleText.rectTransform);
-
-        Image timerBox = NewImage(selectPanel.transform, BoxFill, CatSpriteFactory.Frame);
-        Place(timerBox.rectTransform, new Vector2(0, 342), new Vector2(200, 46));
-        selectTimerText = NewText(timerBox.transform, "30", 34, Ink);
-        Stretch(selectTimerText.rectTransform);
-
-        // The cross-shaped grid: left half for P1, mirrored right half for P2.
-        // col 1 = outermost column, rows from the top. Fighter: roster index, -1 random, -2 empty slot.
-        int[,] layout =
+        // The 4 x 2 grid drawn on pickmenu.png (cells 40 x 40 px of the picture = 160 x 160 on screen).
+        // Left 2 x 2 = P1's cats, right 2 x 2 = P2's cats. Fighter: roster index (-2 = no fighter).
+        float[] colX = { -274f, -104f, 64f, 234f };
+        float[] rowY = { -46f, -218f };
+        int[,] half =
         {
-            { 1, 3, 3 },  // Абібас
-            { 2, 1, -2 },
-            { 2, 2, 0 },  // Тарас
-            { 2, 3, 1 },  // Танкіст
-            { 2, 4, 2 },  // Щелбан
-            { 3, 2, -2 },
-            { 3, 3, -1 }, // random
-            { 3, 4, -2 },
+            { 0, 1 }, // Тарас,  Танкіст
+            { 2, 3 }, // Щелбан, Абібас
         };
-        float[] rowY = { 0f, 150f, 28f, -94f, -216f };
         for (int side = 0; side < 2; side++)
-        {
-            bool right = side == 1;
-            for (int i = 0; i < layout.GetLength(0); i++)
-            {
-                int col = layout[i, 0], row = layout[i, 1], fighter = layout[i, 2];
-                if (fighter >= FighterRoster.All.Length) fighter = -2;
-                float x = 65f + (3 - col) * 130f;
-                Cell c = BuildCell(new Vector2(right ? x : -x, rowY[row]), fighter, right);
-                if (right) rightCells.Add(c);
-                else leftCells.Add(c);
-            }
-        }
+            for (int row = 0; row < 2; row++)
+                for (int col = 0; col < 2; col++)
+                {
+                    bool right = side == 1;
+                    int fighter = half[row, col];
+                    if (fighter >= FighterRoster.All.Length) fighter = -2;
+                    Cell c = BuildCell(new Vector2(colX[side * 2 + col], rowY[row]), fighter, !drawnBackground, right);
+                    if (right) rightCells.Add(c);
+                    else leftCells.Add(c);
+                }
 
         highlight1 = NewImage(selectPanel.transform, P1Color, OutlineSprite);
         highlight1.raycastTarget = false;
-        Place(highlight1.rectTransform, Vector2.zero, new Vector2(146, 138));
+        Place(highlight1.rectTransform, Vector2.zero, new Vector2(176, 176));
         highlight2 = NewImage(selectPanel.transform, P2Color, OutlineSprite);
         highlight2.raycastTarget = false;
-        Place(highlight2.rectTransform, Vector2.zero, new Vector2(146, 138));
+        Place(highlight2.rectTransform, Vector2.zero, new Vector2(176, 176));
 
         // START
         Button start = FramedButton(selectPanel.transform, "START", new Vector2(0, -410), new Vector2(450, 104), StartPressed, 62);
         startBox = start.GetComponent<Image>();
         startText = start.GetComponentInChildren<TextMeshProUGUI>();
-        startText.characterSpacing = 12f;
+        startText.characterSpacing = 6f;
 
-        TextMeshProUGUI hint = NewText(selectPanel.transform,
-            "P1: WASD + F  (Q — передумати)     •     P2: стрілки + Num1 або /  (Backspace — передумати)     •     мишка теж працює",
-            21, new Color(0f, 0f, 0f, 0.55f));
-        Place(hint.rectTransform, new Vector2(0, 280), new Vector2(1800, 34));
     }
 
-    Cell BuildCell(Vector2 pos, int fighter, bool right)
+    Cell BuildCell(Vector2 pos, int fighter, bool drawBox, bool right)
     {
         Cell c = new Cell { fighter = fighter, rightSide = right };
         bool empty = fighter == -2;
-        c.box = NewImage(selectPanel.transform, empty ? new Color(0.8f, 0.8f, 0.8f) : BoxFill, CatSpriteFactory.Frame);
+        // the cells are drawn on the background; without it, plain boxes are drawn instead
+        c.box = drawBox
+            ? NewImage(selectPanel.transform, empty ? new Color(0.8f, 0.8f, 0.8f) : BoxFill, CatSpriteFactory.Frame)
+            : NewImage(selectPanel.transform, new Color(1f, 1f, 1f, 0f), null); // invisible, only catches clicks
         c.rect = c.box.rectTransform;
-        Place(c.rect, pos, new Vector2(130, 122));
+        Place(c.rect, pos, new Vector2(160, 160));
 
         if (fighter >= 0)
         {
-            c.portrait = NewImage(c.rect, Color.white, CatSpriteFactory.Get(FighterRoster.All[fighter]));
+            c.portrait = NewImage(c.rect, Color.white, CatSpriteFactory.Portrait(FighterRoster.All[fighter]));
             c.portrait.preserveAspect = true;
             c.portrait.raycastTarget = false;
-            Place(c.portrait.rectTransform, Vector2.zero, new Vector2(110, 104));
-            if (right) c.portrait.rectTransform.localScale = new Vector3(-1f, 1f, 1f);
+            Place(c.portrait.rectTransform, new Vector2(0, 4), new Vector2(150, 150));
+            if (right) c.portrait.rectTransform.localScale = new Vector3(-1f, 1f, 1f); // P2's cats face left
         }
         else if (fighter == -1)
         {
-            TextMeshProUGUI q = NewText(c.rect, "?", 90, Ink);
-            q.fontStyle = FontStyles.Bold;
+            TextMeshProUGUI q = NewText(c.rect, "?", 110, new Color(0.95f, 0.88f, 0.78f));
             Stretch(q.rectTransform);
         }
 
@@ -981,7 +1012,58 @@ public class GameUI : MonoBehaviour
             b.onClick.AddListener(() => OnCellClicked(c));
             c.box.gameObject.AddComponent<PointerEnterRelay>().onEnter = () => OnCellHovered(c);
         }
+        else c.box.raycastTarget = false;
         return c;
+    }
+
+    // ================================================================== ULT cut-in
+
+    void BuildUltCutIn()
+    {
+        ultPanel = Stretch(NewRect("UltCutIn", root)).gameObject;
+        ultPanel.AddComponent<Canvas>();
+        Image dim = ultPanel.AddComponent<Image>();
+        dim.color = new Color(0f, 0f, 0f, 0.6f);
+        ultImage = NewImage(ultPanel.transform, Color.white, null);
+        ultImage.raycastTarget = false;
+        Place(ultImage.rectTransform, Vector2.zero, new Vector2(1920, 1080));
+        ultFlash = NewImage(ultPanel.transform, Color.white, null);
+        ultFlash.raycastTarget = false;
+        Stretch(ultFlash.rectTransform);
+        ultPanel.SetActive(false);
+    }
+
+    /// <summary>Shows the full-screen ULT picture. Returns how long it takes (real seconds).</summary>
+    public float PlayUltCutIn(Sprite picture)
+    {
+        const float duration = 1.4f;
+        ultImage.sprite = picture;
+        ultPanel.SetActive(true);
+        StartCoroutine(UltCutInRoutine(duration));
+        return duration;
+    }
+
+    IEnumerator UltCutInRoutine(float duration)
+    {
+        RectTransform rt = ultImage.rectTransform;
+        float t = 0f;
+        while (t < duration)
+        {
+            t += Time.unscaledDeltaTime;
+            // slam in from the left, slow zoom while it holds, fly out to the right
+            float x;
+            if (t < 0.15f) x = Mathf.Lerp(-1920f, 0f, EaseOut(t / 0.15f));
+            else if (t > duration - 0.2f) x = Mathf.Lerp(0f, 1920f, (t - (duration - 0.2f)) / 0.2f);
+            else x = 0f;
+            Vector2 shake = (t > 0.15f && t < duration - 0.2f) ? new Vector2(Random.Range(-6f, 6f), Random.Range(-6f, 6f)) : Vector2.zero;
+            rt.anchoredPosition = new Vector2(x, 0f) + shake;
+            float zoom = 1f + Mathf.Clamp01((t - 0.15f) / (duration - 0.35f)) * 0.06f;
+            rt.localScale = new Vector3(zoom, zoom, 1f);
+            // white flash at the start
+            ultFlash.color = new Color(1f, 1f, 1f, Mathf.Clamp01(1f - t / 0.25f) * 0.9f);
+            yield return null;
+        }
+        ultPanel.SetActive(false);
     }
 
     // ================================================================== builders: vs, hud, pause, victory
@@ -1025,46 +1107,41 @@ public class GameUI : MonoBehaviour
         hudPanel = Stretch(NewRect("HUD", root)).gameObject;
         Transform p = hudPanel.transform;
 
-        // Frames drawn by the team (Assets/Resources/Cataclysm/UI). Without them the plain black frames are used.
-        Sprite portraitFrame = LoadUISprite("frame_portrait", new Vector4(22, 22, 22, 22));
-        Sprite timerFrame = LoadUISprite("frame_timer", new Vector4(22, 22, 22, 22));
-        Sprite hpFrame = LoadUISprite("bar_hp", new Vector4(20, 16, 20, 16));
-        Sprite ultFrame = LoadUISprite("bar_ult", new Vector4(20, 16, 20, 16));
+        // Pixel-art frames drawn by the team (Assets/Resources/Cataclysm/UI); plain frames if they are missing
+        Sprite portraitFrame = UIArt("border");
+        Sprite barFrame = UIArt("healthbar");
 
         // portraits + names
-        hudPortrait1 = HudPortrait(p, new Vector2(-765, 392), false, portraitFrame);
-        hudPortrait2 = HudPortrait(p, new Vector2(775, 392), true, portraitFrame);
-        hudName1 = ShadowText(p, "", 34, new Color(0.92f, 0.92f, 0.92f), new Vector2(-775, 308), new Vector2(400, 50));
-        hudName2 = ShadowText(p, "", 34, new Color(0.92f, 0.92f, 0.92f), new Vector2(785, 308), new Vector2(400, 50));
+        hudPortrait1 = HudPortrait(p, new Vector2(-790, 398), false, portraitFrame);
+        hudPortrait2 = HudPortrait(p, new Vector2(800, 398), true, portraitFrame);
+        // names in the player colours, the same as the shadows under the cats
+        hudName1 = ShadowText(p, "", 34, new Color(0.55f, 0.75f, 1f), new Vector2(-790, 310), new Vector2(400, 50));
+        hudName2 = ShadowText(p, "", 34, new Color(1f, 0.55f, 0.58f), new Vector2(800, 310), new Vector2(400, 50));
 
-        // health bars (handed to PlayerHealth.healthBar in Init)
+        // health bars (handed to PlayerHealth.healthBar in Init); the drawn bar is 160 x 20, so keep 8 : 1
         Color green = new Color(0f, 0.475f, 0.06f);
-        hp1 = HudBar(p, new Vector2(-405, 388), new Vector2(560, 64), true, CatSpriteFactory.White, green, hpFrame);
-        hp2 = HudBar(p, new Vector2(415, 388), new Vector2(560, 64), false, CatSpriteFactory.White, green, hpFrame);
+        hp1 = HudBar(p, new Vector2(-415, 398), new Vector2(600, 75), true, CatSpriteFactory.White, green, barFrame);
+        hp2 = HudBar(p, new Vector2(425, 398), new Vector2(600, 75), false, CatSpriteFactory.White, green, barFrame);
         hp1.fillAmount = 1f;
         hp2.fillAmount = 1f;
 
-        // timer box
-        Image timerBox = NewImage(p, Color.white, timerFrame != null ? timerFrame : CatSpriteFactory.Frame);
-        Place(timerBox.rectTransform, new Vector2(5, 386), new Vector2(205, 140));
-        if (timerFrame != null) timerBox.pixelsPerUnitMultiplier = 1.15f;
-        timerText = NewText(timerBox.transform, "90", 100, TimerRed);
-        Stretch(timerText.rectTransform);
+        // timer: just the number, no frame
+        timerText = ShadowText(p, "90", 150, TimerRed, new Vector2(5, 398), new Vector2(240, 140));
 
         int rounds = Mathf.Max(1, game.roundsToWin);
         for (int i = 0; i < rounds; i++)
         {
-            pips1.Add(Pip(p, new Vector2(-28 - i * 36, 296)));
-            pips2.Add(Pip(p, new Vector2(38 + i * 36, 296)));
+            pips1.Add(Pip(p, new Vector2(-28 - i * 36, 316)));
+            pips2.Add(Pip(p, new Vector2(38 + i * 36, 316)));
         }
 
-        // ULT bars
-        ultLabel1 = ShadowText(p, "ULT", 40, new Color(0.9f, 0.9f, 0.9f), new Vector2(-640, -330), new Vector2(420, 60));
+        // ULT bars (same drawn frame, red fill)
+        ultLabel1 = ShadowText(p, "ULT", 40, new Color(0.95f, 0.9f, 0.82f), new Vector2(-630, -352), new Vector2(480, 50));
         ultLabel1.alignment = TextAlignmentOptions.MidlineLeft;
-        ultLabel2 = ShadowText(p, "ULT", 40, new Color(0.9f, 0.9f, 0.9f), new Vector2(650, -330), new Vector2(420, 60));
+        ultLabel2 = ShadowText(p, "ULT", 40, new Color(0.95f, 0.9f, 0.82f), new Vector2(640, -352), new Vector2(480, 50));
         ultLabel2.alignment = TextAlignmentOptions.MidlineRight;
-        ult1 = HudBar(p, new Vector2(-592, -396), new Vector2(520, 70), true, UltSprite, Color.white, ultFrame);
-        ult2 = HudBar(p, new Vector2(603, -396), new Vector2(520, 70), false, UltSprite, Color.white, ultFrame);
+        ult1 = HudBar(p, new Vector2(-630, -410), new Vector2(480, 60), true, UltSprite, Color.white, barFrame);
+        ult2 = HudBar(p, new Vector2(640, -410), new Vector2(480, 60), false, UltSprite, Color.white, barFrame);
         ult1.fillAmount = 0f;
         ult2.fillAmount = 0f;
 
@@ -1078,19 +1155,23 @@ public class GameUI : MonoBehaviour
 
     Image HudPortrait(Transform p, Vector2 pos, bool mirrored, Sprite frame)
     {
-        Image box = NewImage(p, Color.white, frame != null ? frame : CatSpriteFactory.Frame);
+        RectTransform holder = NewRect("Portrait", p);
         Image img;
         if (frame != null)
         {
-            Place(box.rectTransform, pos, new Vector2(132, 132));
-            box.pixelsPerUnitMultiplier = 156f / 132f;
-            img = NewImage(box.transform, Color.white, null);
-            Place(img.rectTransform, new Vector2(0, -2), new Vector2(104, 104));
+            // border.png: 40 x 40 with a 3 px frame -> drawn at 120 x 120 (3x), picture inside the 34 x 34 middle
+            Place(holder, pos, new Vector2(120, 120));
+            Image box = NewImage(holder, Color.white, frame);
+            Stretch(box.rectTransform);
+            img = NewImage(holder, Color.white, null);
+            Place(img.rectTransform, Vector2.zero, new Vector2(96, 96));
         }
         else
         {
-            Place(box.rectTransform, pos, new Vector2(160, 112));
-            img = NewImage(box.transform, Color.white, null);
+            Place(holder, pos, new Vector2(160, 112));
+            Image box = NewImage(holder, Color.white, CatSpriteFactory.Frame);
+            Stretch(box.rectTransform);
+            img = NewImage(holder, Color.white, null);
             Place(img.rectTransform, Vector2.zero, new Vector2(140, 100));
         }
         img.preserveAspect = true;
@@ -1098,41 +1179,67 @@ public class GameUI : MonoBehaviour
         return img;
     }
 
+    /// <summary>Bar with a dark backing, the fill, and the drawn frame on top (its middle is see-through).</summary>
     Image HudBar(Transform p, Vector2 pos, Vector2 size, bool leftOrigin, Sprite fillSprite, Color fillColor, Sprite frame)
     {
-        Image bg = NewImage(p, frame != null ? Color.white : new Color(0.82f, 0.82f, 0.82f), frame != null ? frame : CatSpriteFactory.Frame);
-        Place(bg.rectTransform, pos, size);
+        RectTransform holder = NewRect("Bar", p);
+        Place(holder, pos, size);
+
         float inset = 5f;
         if (frame != null)
         {
-            // scale the drawn border to the bar height; the painted border is ~10 px of the picture
-            float k = frame.rect.height / size.y;
-            bg.pixelsPerUnitMultiplier = k;
-            inset = Mathf.Ceil(10f / k);
+            float pixel = size.y / frame.rect.height;   // screen pixels per art pixel
+            inset = 3f * pixel;                          // the drawn frame is 3 px thick
         }
-        Image fill = NewImage(bg.transform, fillColor, fillSprite);
+        else
+        {
+            Image plain = NewImage(holder, new Color(0.82f, 0.82f, 0.82f), CatSpriteFactory.Frame);
+            Stretch(plain.rectTransform);
+        }
+
+        Image back = NewImage(holder, new Color(0.17f, 0.13f, 0.12f), CatSpriteFactory.White);
+        Place(back.rectTransform, Vector2.zero, size - new Vector2(inset * 2f, inset * 2f));
+
+        Image fill = NewImage(holder, fillColor, fillSprite);
         fill.type = Image.Type.Filled;
         fill.fillMethod = Image.FillMethod.Horizontal;
         fill.fillOrigin = leftOrigin ? (int)Image.OriginHorizontal.Left : (int)Image.OriginHorizontal.Right;
         Place(fill.rectTransform, Vector2.zero, size - new Vector2(inset * 2f, inset * 2f));
+
+        if (frame != null)
+        {
+            Image fr = NewImage(holder, Color.white, frame);
+            fr.raycastTarget = false;
+            Stretch(fr.rectTransform);
+        }
         return fill;
     }
 
-    /// <summary>Loads a 9-sliced UI picture from Assets/Resources/Cataclysm/UI. Border = left, bottom, right, top in pixels.</summary>
-    static Sprite LoadUISprite(string name, Vector4 border)
+    static readonly Dictionary<string, Sprite> uiArt = new Dictionary<string, Sprite>();
+
+    /// <summary>Loads a pixel-art UI picture from Assets/Resources/Cataclysm/UI (null if it is missing).
+    /// A non-zero border makes it 9-sliced.</summary>
+    static Sprite UIArt(string name, Vector4 border = default)
     {
+        string key = name + border;
+        if (uiArt.TryGetValue(key, out Sprite cached)) return cached;
         Texture2D tex = Resources.Load<Texture2D>("Cataclysm/UI/" + name);
-        if (tex == null) return null;
-        return Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f, 0,
-            SpriteMeshType.FullRect, border);
+        Sprite sprite = null;
+        if (tex != null)
+        {
+            tex.filterMode = FilterMode.Point;
+            sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f, 0,
+                SpriteMeshType.FullRect, border);
+        }
+        uiArt[key] = sprite;
+        return sprite;
     }
 
     Image Pip(Transform p, Vector2 pos)
     {
-        Image ring = NewImage(p, Ink, CatSpriteFactory.Circle);
-        Place(ring.rectTransform, pos, new Vector2(30, 30));
-        Image dot = NewImage(ring.transform, Color.white, CatSpriteFactory.Circle);
-        Place(dot.rectTransform, Vector2.zero, new Vector2(22, 22));
+        // pixel-art dot with a black outline (11 x 11 px drawn at 3x); the colour tints only the middle
+        Image dot = NewImage(p, Color.white, CatSpriteFactory.PixelPip);
+        Place(dot.rectTransform, pos, new Vector2(33, 33));
         return dot;
     }
 
@@ -1147,7 +1254,7 @@ public class GameUI : MonoBehaviour
 
         TextMeshProUGUI header = NewText(pausePanel.transform, "PAUSE", 96, Ink);
         header.fontStyle = FontStyles.Bold;
-        header.characterSpacing = 20f;
+        header.characterSpacing = 8f;
         Place(header.rectTransform, new Vector2(0, 170), new Vector2(600, 120));
 
         pauseFirstButton = FramedButton(pausePanel.transform, "resume", new Vector2(0, 30), new Vector2(440, 90), () => game.SetPaused(false));
@@ -1174,6 +1281,7 @@ public class GameUI : MonoBehaviour
         bottomShade.rectTransform.anchoredPosition = Vector2.zero;
 
         RectTransform confettiLayer = Stretch(NewRect("Confetti", victoryPanel.transform));
+        confettiLayer.gameObject.AddComponent<Canvas>();
         Color[] palette =
         {
             UltRed, Color.white, new Color(0.75f, 0.75f, 0.75f), new Color(0.15f, 0.15f, 0.15f),
@@ -1184,7 +1292,7 @@ public class GameUI : MonoBehaviour
             Image img = NewImage(confettiLayer, palette[i % palette.Length], CatSpriteFactory.White);
             img.raycastTarget = false;
             bool round = i % 4 == 0;
-            if (round) img.sprite = CatSpriteFactory.Circle;
+            if (round) img.rectTransform.localRotation = Quaternion.Euler(0, 0, 45f); // diamonds instead of circles
             Place(img.rectTransform, Vector2.zero, round ? new Vector2(16, 16) : new Vector2(Random.Range(10f, 16f), Random.Range(18f, 28f)));
             confetti.Add(new Confetti
             {
@@ -1198,7 +1306,7 @@ public class GameUI : MonoBehaviour
 
         victoryTitle = ShadowText(victoryPanel.transform, "WINNER!", 150, Color.white, new Vector2(0, 400), new Vector2(1600, 180));
         victoryTitle.fontStyle = FontStyles.Bold;
-        victoryTitle.characterSpacing = 10f;
+        victoryTitle.characterSpacing = 4f;
 
         victoryName = NewText(victoryPanel.transform, "", 70, Color.white);
         victoryName.fontStyle = FontStyles.Bold;
@@ -1317,9 +1425,10 @@ public class GameUI : MonoBehaviour
     {
         RectTransform rt = NewRect("Text", parent);
         TextMeshProUGUI t = rt.gameObject.AddComponent<TextMeshProUGUI>();
-        if (TMP_Settings.defaultFontAsset != null) t.font = TMP_Settings.defaultFontAsset;
+        TMP_FontAsset font = GameFont.Get();
+        if (font != null) t.font = font;
         t.text = text;
-        t.fontSize = size;
+        t.fontSize = GameFont.IsPixel ? Mathf.Round(size * GameFont.SizeScale) : size;
         t.color = color;
         t.alignment = TextAlignmentOptions.Center;
         t.textWrappingMode = TextWrappingModes.NoWrap;
@@ -1342,9 +1451,66 @@ public class GameUI : MonoBehaviour
         return front;
     }
 
+    static readonly Color ButtonText = new Color(1f, 0.93f, 0.82f);
+
+    /// <summary>A label on the drawn button sprite that cannot be pressed (SELECT, P 1). Returns its text.</summary>
+    TextMeshProUGUI Plate(Transform parent, string label, Vector2 pos, Vector2 size, float fontSize)
+    {
+        Button b = FramedButton(parent, label, pos, size, () => { }, fontSize);
+        b.transition = Selectable.Transition.None;
+        b.interactable = false;
+        b.GetComponent<Image>().raycastTarget = false;
+        UIHoverScale hover = b.GetComponent<UIHoverScale>();
+        if (hover != null) Destroy(hover);
+        PressShift shift = b.GetComponent<PressShift>();
+        if (shift != null) Destroy(shift);
+        return b.GetComponentInChildren<TextMeshProUGUI>();
+    }
+
+    /// <summary>
+    /// Button from the drawn sprites button_main.png / button_main_pressed.png (120 x 20, 3 px "depth" at the bottom).
+    /// Returns null when the pictures are missing.
+    /// </summary>
+    Button ArtButton(Transform parent, string label, Vector2 pos, Vector2 size, UnityEngine.Events.UnityAction onClick, float fontSize)
+    {
+        Vector4 border = new Vector4(4, 5, 4, 4);
+        Sprite normal = UIArt("button_main", border);
+        if (normal == null) return null;
+        Sprite pressed = UIArt("button_main_pressed", border);
+
+        float pixel = size.y / normal.rect.height; // screen pixels per art pixel
+        Image img = NewImage(parent, Color.white, normal);
+        img.gameObject.name = "Button_" + label;
+        img.pixelsPerUnitMultiplier = 1f / pixel;
+        Place(img.rectTransform, pos, size);
+
+        Button b = img.gameObject.AddComponent<Button>();
+        if (pressed != null)
+        {
+            b.transition = Selectable.Transition.SpriteSwap;
+            SpriteState st = b.spriteState;
+            st.pressedSprite = pressed;
+            b.spriteState = st;
+        }
+        b.onClick.AddListener(onClick);
+        img.gameObject.AddComponent<UIHoverScale>().hoverScale = 1.05f;
+
+        TextMeshProUGUI t = NewText(img.rectTransform, label, fontSize, ButtonText);
+        Stretch(t.rectTransform);
+        // sit the label on the top face of the button (the bottom 3 px are its side)
+        t.rectTransform.offsetMin = new Vector2(0f, 3f * pixel);
+        PressShift ps = img.gameObject.AddComponent<PressShift>();
+        ps.label = t.rectTransform;
+        ps.shift = 3f * pixel;
+        return b;
+    }
+
     /// <summary>Light box with a black border and a black label — the button style from the concept.</summary>
     Button FramedButton(Transform parent, string label, Vector2 pos, Vector2 size, UnityEngine.Events.UnityAction onClick, float fontSize = 40f)
     {
+        Button art = ArtButton(parent, label, pos, size, onClick, fontSize);
+        if (art != null) return art;
+
         Image img = NewImage(parent, BoxFill, CatSpriteFactory.Frame);
         img.gameObject.name = "Button_" + label;
         Place(img.rectTransform, pos, size);
@@ -1364,6 +1530,29 @@ public class GameUI : MonoBehaviour
     }
 }
 
+/// <summary>Moves a button's label down while it is held, so it sinks with the pressed sprite.</summary>
+public class PressShift : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
+{
+    public RectTransform label;
+    public float shift = 6f;
+    Vector2 basePos;
+    bool down;
+
+    void Start() { if (label != null) basePos = label.anchoredPosition; }
+
+    public void OnPointerDown(PointerEventData e) { Set(true); }
+    public void OnPointerUp(PointerEventData e) { Set(false); }
+    public void OnPointerExit(PointerEventData e) { Set(false); }
+    void OnDisable() { Set(false); }
+
+    void Set(bool value)
+    {
+        if (label == null || down == value) return;
+        down = value;
+        label.anchoredPosition = basePos + (value ? new Vector2(0f, -shift) : Vector2.zero);
+    }
+}
+
 /// <summary>Keeps a drop-shadow text in sync with its front text.</summary>
 public class ShadowSync : MonoBehaviour
 {
@@ -1372,16 +1561,19 @@ public class ShadowSync : MonoBehaviour
 
     void Awake() { front = GetComponent<TextMeshProUGUI>(); }
 
+    // Only copy what changed: writing UI values every frame makes the whole canvas rebuild every frame.
     void LateUpdate()
     {
         if (shadow == null || front == null) return;
-        if (shadow.text != front.text) shadow.text = front.text;
-        shadow.fontStyle = front.fontStyle;
-        shadow.alignment = front.alignment;
-        shadow.characterSpacing = front.characterSpacing;
-        shadow.alpha = front.alpha * 0.7f;
-        shadow.rectTransform.localScale = front.rectTransform.localScale;
-        shadow.rectTransform.localRotation = front.rectTransform.localRotation;
+        if (!ReferenceEquals(shadow.text, front.text) && shadow.text != front.text) shadow.text = front.text;
+        if (shadow.fontStyle != front.fontStyle) shadow.fontStyle = front.fontStyle;
+        if (shadow.alignment != front.alignment) shadow.alignment = front.alignment;
+        if (shadow.characterSpacing != front.characterSpacing) shadow.characterSpacing = front.characterSpacing;
+        float a = front.alpha * 0.7f;
+        if (Mathf.Abs(shadow.alpha - a) > 0.004f) shadow.alpha = a;
+        RectTransform s = shadow.rectTransform, f = front.rectTransform;
+        if (s.localScale != f.localScale) s.localScale = f.localScale;
+        if (s.localRotation != f.localRotation) s.localRotation = f.localRotation;
     }
 }
 

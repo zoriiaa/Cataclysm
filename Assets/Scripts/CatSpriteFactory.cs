@@ -13,6 +13,14 @@ public static class CatSpriteFactory
     static Color[] px;
     static bool[] filled;
 
+    // "Enter Play Mode Options" can keep static data between runs: start clean every time
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics()
+    {
+        cache.Clear();
+        roundedSprite = circleSprite = whiteSprite = frameSprite = pipSprite = null;
+    }
+
     public static Sprite Get(FighterDefinition d)
     {
         if (d == null) return null;
@@ -23,6 +31,15 @@ public static class CatSpriteFactory
         s = Build(d);
         cache[d] = s;
         return s;
+    }
+
+    /// <summary>Small portrait for the UI: the drawn fighter cropped to the body, or the generated cat.</summary>
+    public static Sprite Portrait(FighterDefinition d)
+    {
+        if (d == null) return null;
+        FighterArtSet art = FighterArt.Get(d);
+        if (art != null && art.portrait != null) return art.portrait;
+        return Get(d);
     }
 
     static Sprite Build(FighterDefinition d)
@@ -350,7 +367,49 @@ public static class CatSpriteFactory
         }
     }
 
-    static Sprite frameSprite;
+    static Sprite frameSprite, pipSprite;
+
+    /// <summary>Pixel-art round marker, 11 x 11 px: black outline, white middle (tint changes only the middle).</summary>
+    public static Sprite PixelPip
+    {
+        get
+        {
+            if (pipSprite != null) return pipSprite;
+            string[] rows =
+            {
+                "...#####...",
+                "..#.....#..",
+                ".#.......#.",
+                "#.........#",
+                "#.........#",
+                "#.........#",
+                "#.........#",
+                "#.........#",
+                ".#.......#.",
+                "..#.....#..",
+                "...#####...",
+            };
+            int n = rows.Length;
+            Texture2D tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            tex.filterMode = FilterMode.Point;
+            tex.wrapMode = TextureWrapMode.Clamp;
+            for (int y = 0; y < n; y++)
+            {
+                string row = rows[n - 1 - y];
+                int first = row.IndexOf('#'), last = row.LastIndexOf('#');
+                for (int x = 0; x < n; x++)
+                {
+                    Color c = new Color(0f, 0f, 0f, 0f);
+                    if (row[x] == '#') c = Color.black;
+                    else if (x > first && x < last) c = Color.white;
+                    tex.SetPixel(x, y, c);
+                }
+            }
+            tex.Apply();
+            pipSprite = Sprite.Create(tex, new UnityEngine.Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 100f);
+            return pipSprite;
+        }
+    }
 
     /// <summary>White box with a black 3px border, 9-sliced. Tint changes only the fill.</summary>
     public static Sprite Frame
